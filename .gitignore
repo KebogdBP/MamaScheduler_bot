@@ -1,0 +1,12 @@
+__pycache__/
+.ruff_cache/
+*.sqlite3*
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+.venv/
+.env
+.env.*
+!.env.example
+bot.env
+.DS_Store

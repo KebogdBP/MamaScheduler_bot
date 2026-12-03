@@ -1,0 +1,17 @@
+[Unit]
+Description=Artlife Mini App HTTPS ingress
+After=network-online.target artlife-web.service
+Wants=network-online.target
+[Service]
+DynamicUser=yes
+RuntimeDirectory=artlife-ingress
+RuntimeDirectoryMode=0755
+ExecStart=/usr/bin/python3 /srv/artlife/app/deploy/ingress.py
+Restart=always
+RestartSec=10
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,22 @@
+[Unit]
+Description=Artlife Telegram reminders
+After=network-online.target artlife-web.service
+Wants=network-online.target
+[Service]
+User=artlife-bot
+WorkingDirectory=/srv/artlife/app
+EnvironmentFile=/etc/artlife/bot.env
+Environment=ARTLIFE_DB=/var/lib/artlife-family/family.sqlite3
+Environment=PYTHONDONTWRITEBYTECODE=1
+StateDirectory=artlife-family
+StateDirectoryMode=0700
+UMask=0077
+ExecStart=/usr/bin/python3 /srv/artlife/app/bot.py
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+[Install]
+WantedBy=multi-user.target
