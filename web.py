@@ -9,6 +9,8 @@ from urllib.parse import parse_qs, parse_qsl
 from wsgiref.simple_server import make_server
 
 import core
+import planner
+import reminder_ai
 
 STATIC = Path(__file__).resolve().parent / "static"
 
@@ -52,7 +54,7 @@ def app(env, respond):
                 (
                     "Cache-Control",
                     "no-store"
-                    if path.startswith("/api/") or path == "/"
+                    if path.startswith("/api/") or path in ("/", "/config.js")
                     else "no-cache",
                 ),
                 *(headers or []),
@@ -62,6 +64,12 @@ def app(env, respond):
 
     if path == "/health":
         return reply("200 OK", {"ok": True})
+    if path == "/config.js" and env["REQUEST_METHOD"] == "GET":
+        username = os.environ.get("BOT_USERNAME", "MamaManage_bot")
+        if not re.fullmatch(r"[A-Za-z0-9_]{5,32}", username):
+            username = "MamaManage_bot"
+        data = f"export const botName = {json.dumps(username)};".encode()
+        return reply("200 OK", data, "text/javascript; charset=utf-8")
     if not path.startswith("/api/"):
         target = (STATIC / (path.lstrip("/") or "index.html")).resolve()
         if (
@@ -82,6 +90,33 @@ def app(env, respond):
         query = parse_qs(env.get("QUERY_STRING", ""))
         day = query.get("day", [""])[0]
         tz = query.get("tz", ["Europe/Moscow"])[0]
+        if env["REQUEST_METHOD"] == "POST" and path in (
+            "/api/reminder-parse",
+            "/api/reminder-voice",
+        ):
+            with core.transaction() as db:
+                owner, person = core.resolve_space(
+                    db, actor, query.get("space", [""])[0], core.spaces(db, actor)
+                )
+                if person is None:
+                    core.ensure_house(db, owner, tz)
+                timezone = core.zone(
+                    db.execute(
+                        "SELECT tz FROM households WHERE owner=?", (owner,)
+                    ).fetchone()["tz"]
+                )
+            size = int(env.get("CONTENT_LENGTH") or 0)
+            limit = reminder_ai.MAX_AUDIO if path.endswith("voice") else 6000
+            core.require(0 < size <= limit, "Запишите короткую фразу")
+            body = env["wsgi.input"].read(size)
+            if path.endswith("voice"):
+                phrase = reminder_ai.transcribe(body, env.get("CONTENT_TYPE", ""))
+            else:
+                data = json.loads(body)
+                core.require(isinstance(data, dict), "Проверьте текст")
+                phrase = core.field(data, "text", 700, True)
+            result = reminder_ai.analyze(phrase, timezone, core.timestamp())
+            return reply("200 OK", {**result, "text": phrase})
         with core.transaction() as db:
             available = core.spaces(db, actor)
             owner, person = core.resolve_space(
@@ -92,7 +127,12 @@ def app(env, respond):
 
             def state():
                 value = core.snapshot(db, owner, day, now, person)
-                value.update(space=person or "own", spaces=core.spaces(db, actor))
+                value.update(planner.snapshot(db, owner, person, actor))
+                value.update(
+                    space=person or "own",
+                    spaces=core.spaces(db, actor),
+                    assistant=reminder_ai.enabled(),
+                )
                 return value
 
             if env["REQUEST_METHOD"] == "GET" and path == "/api/state":
@@ -103,6 +143,10 @@ def app(env, respond):
                 "/api/stop",
                 "/api/action",
                 "/api/disconnect",
+                "/api/lesson",
+                "/api/delete-lesson",
+                "/api/reminder",
+                "/api/reminder-action",
             ):
                 return reply("404 Not Found", {})
             size = int(env.get("CONTENT_LENGTH") or 0)
@@ -117,6 +161,10 @@ def app(env, respond):
             )
             kind = f"{path}:{person}" if person is not None else path
             if person is not None:
+                if path in ("/api/lesson", "/api/delete-lesson"):
+                    raise ValueError(
+                        "Школьное расписание редактирует создатель профиля"
+                    )
                 target = data.get("person") if path == "/api/course" else data.get("id")
                 if (
                     path in ("/api/course", "/api/person", "/api/disconnect")
@@ -136,6 +184,21 @@ def app(env, respond):
                 result = core.save_course(db, owner, data, now)
             elif path == "/api/stop":
                 result = core.stop_course(db, owner, data.get("id"), now, person)
+            elif path == "/api/lesson":
+                result = planner.save_lesson(db, owner, data)
+            elif path == "/api/delete-lesson":
+                result = planner.delete_lesson(db, owner, data.get("id"))
+            elif path == "/api/reminder":
+                timezone = core.zone(
+                    db.execute(
+                        "SELECT tz FROM households WHERE owner=?", (owner,)
+                    ).fetchone()["tz"]
+                )
+                result = planner.save_reminder(db, actor, data, timezone, now)
+            elif path == "/api/reminder-action":
+                result = planner.reminder_action(
+                    db, actor, data.get("id"), data.get("version"), data.get("op"), now
+                )
             elif path == "/api/disconnect":
                 result = core.disconnect(db, owner, data.get("id"))
             else:
@@ -152,6 +215,8 @@ def app(env, respond):
             value = state()
             value["result"] = result
         return reply("200 OK", value)
+    except reminder_ai.ServiceError as error:
+        return reply("503 Service Unavailable", {"error": str(error)})
     except LookupError:
         return reply("403 Forbidden", {"error": "Доступ к этому профилю закрыт."})
     except PermissionError:

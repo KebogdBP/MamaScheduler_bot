@@ -240,6 +240,91 @@ class FamilyTest(unittest.TestCase):
         with core.transaction() as db, self.assertRaises(ValueError):
             core.accept_invitation(db, 33, token, START)
 
+    def test_school_and_reminder_visibility(self):
+        def lesson(person):
+            return {
+                "person": person,
+                "title": "Фортепиано",
+                "school": "music",
+                "weekday": 3,
+                "starts": "15:30",
+                "ends": "16:15",
+            }
+
+        with core.transaction() as db:
+            self.connect(db)
+        self.assertEqual(self.request(11, "lesson", lesson(self.person))[0], 200)
+        other = self.request(11, "lesson", lesson(self.brother))[1]["result"]
+        self.assertEqual(self.request(22, "delete-lesson", {"id": other})[0], 400)
+        member = self.request(33)[1]
+        self.assertEqual([row["person"] for row in member["lessons"]], [self.person])
+        self.assertEqual(self.request(33, "lesson", lesson(self.person))[0], 400)
+        reminder = {"title": "Заказ", "date": self.day, "time": "17:00"}
+        personal = self.request(33, "reminder", reminder)[1]["reminders"]
+        self.assertEqual(len(personal), 1)
+        self.assertEqual(self.request(33, space="own")[1]["reminders"], personal)
+        self.assertEqual(self.request(11)[1]["reminders"], [])
+        self.assertEqual(
+            self.request(
+                11,
+                "reminder-action",
+                {"id": personal[0]["id"], "version": 1, "op": "done"},
+            )[0],
+            400,
+        )
+
+    def test_reminder_draft_sends_only_after_confirm_and_can_snooze(self):
+        sent = []
+
+        def telegram(method, **args):
+            if method == "sendMessage":
+                sent.append(args)
+            return {"message_id": len(sent)}
+
+        def click(data):
+            bot.update(
+                {
+                    "callback_query": {
+                        "from": {"id": 11},
+                        "message": {"chat": {"id": 11}, "message_id": len(sent)},
+                        "data": data,
+                        "id": "test",
+                    }
+                }
+            )
+
+        draft = {"title": "Забрать заказ", "date": self.day, "time": "07:00"}
+        with (
+            patch.object(bot, "api", side_effect=telegram),
+            patch.object(core, "timestamp", return_value=START) as clock,
+            patch.object(bot.reminder_ai, "analyze", return_value=draft),
+        ):
+            bot.private_message(
+                {
+                    "chat": {"id": 11},
+                    "message_id": 41,
+                    "text": "Напомни забрать заказ в 07:00",
+                }
+            )
+            save = sent[0]["reply_markup"]["inline_keyboard"][0][0]["callback_data"]
+            self.assertEqual(self.request(11)[1]["reminders"], [])
+            bot.dispatch_reminders()
+            self.assertEqual(len(sent), 1)
+            click(save)
+            clock.return_value += 3600
+            bot.dispatch_reminders()
+            bot.dispatch_reminders()
+            self.assertEqual(len(sent), 2)
+            self.assertEqual(sent[1]["chat_id"], 11)
+            keys = sent[1]["reply_markup"]["inline_keyboard"][0]
+            click(keys[1]["callback_data"])
+            click(keys[0]["callback_data"])
+            clock.return_value += 600
+            bot.dispatch_reminders()
+            self.assertEqual(len(sent), 3)
+            click(sent[2]["reply_markup"]["inline_keyboard"][0][0]["callback_data"])
+            self.assertEqual(self.request(11)[1]["reminders"][0]["state"], "done")
+
     def test_chat_invite_delivery_and_shared_marks(self):
         calls = []
 

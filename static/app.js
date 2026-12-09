@@ -13,7 +13,9 @@ import {
   tg,
   isDemo,
   call,
+  botUrl,
 } from "./data.js";
+import { canRecordVoice, recordVoice } from "./voice.js";
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) =>
@@ -43,6 +45,8 @@ const paths = {
     '<rect x="4" y="3" width="16" height="18" rx="3"/><path d="M8 3v18m3-12h5m-5 4h5"/>',
   grid: '<rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/>',
   leaf: '<path d="M19 3C12 4 4 7 5 14c1 7 12 8 14-3zM4 21l10-12"/>',
+  sparkle: '<path d="M12 2c1 6 4 9 10 10-6 1-9 4-10 10-1-6-4-9-10-10 6-1 9-4 10-10z"/>',
+  mic: '<rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0m-7 7v3"/>',
   skip: '<path d="m6 5 9 7-9 7zM18 5v14"/>',
 };
 const ic = (n) =>
@@ -111,6 +115,15 @@ const tabs = [
   ["courses", "pill", "Курсы"],
   ["family", "users", "Семья"],
 ];
+const sections = [
+  ["vitamins", "Витамины"],
+  ["school", "Школа"],
+  ["reminders", "Напоминания"],
+];
+const initialSection = new URLSearchParams(location.search).get("section");
+let section = sections.some(([key]) => key === initialSection) ? initialSection : "vitamins";
+const sectionIcon = (key) =>
+  `<img class="section-icon" src="/art/${key}.webp" width="192" height="192" alt="">`;
 let retryBody = "",
   retryID = "";
 let S,
@@ -159,6 +172,10 @@ function err(e) {
   else toast(message);
 }
 const renderNav = () =>
+  sections.map(([key, label]) => `<button type="button" class="navbtn section-nav ${key}${section === key ? " active" : ""}"
+    data-act="section" data-id="${key}" ${section === key ? 'aria-current="page"' : ""}>
+    ${sectionIcon(key)}<span>${label}</span></button>`).join("");
+const vitaminNav = () =>
   tabs
     .map(([key, icon, label]) =>
       btn(key === "family" && isMember() ? "Профиль" : label, "tab", {
@@ -478,6 +495,227 @@ function familyPage() {
         "</div>"
     : welcome();
 }
+const schoolTypes = [
+  ["regular", "Общеобразовательная"],
+  ["music", "Музыкальная"],
+  ["other", "Другие занятия"],
+];
+const schoolLabels = Object.fromEntries(schoolTypes);
+const dayNames = [
+  "Понедельник", "Вторник", "Среда", "Четверг", "Пятница", "Суббота", "Воскресенье",
+];
+let schoolDay = null;
+let voiceController, stopVoice;
+
+function plannerHeading(key, title, caption, action = "") {
+  return `<header class="planner-heading ${key}">
+    <div><h1>${title}</h1><p>${caption}</p>${action}</div>
+    ${sectionIcon(key)}
+  </header>`;
+}
+
+function schoolPage() {
+  const selected = schoolDay ?? weekday(S.today);
+  const lessons = S.lessons.filter(
+    (row) => row.weekday === selected && (!filter || row.person === filter),
+  );
+  const action = isMember()
+    ? ""
+    : S.people.length
+      ? btn("Добавить занятие", "new-lesson", { cls: "btn planner-primary", icon: "plus" })
+      : btn("Добавить профиль", "new-person", { cls: "btn planner-primary", icon: "plus" });
+  return (
+    plannerHeading("school", "Школьное расписание", "Уроки, музыкальная школа и кружки", action) +
+    (S.people.length > 1 ? peopleFilters() : "") +
+    `<div class="school-week" aria-label="Дни недели">${week.map((label, index) =>
+      btn(label, "school-day", {
+        id: index,
+        aria: dayNames[index],
+        cls: "chip" + (selected === index ? " sel" : ""),
+        extra: ` aria-pressed="${selected === index}"`,
+      }),
+    ).join("")}</div>
+    <div class="planner-list" aria-label="${dayNames[selected]}">${lessons.length
+      ? lessons.map(lessonCard).join("")
+      : '<div class="planner-empty">На этот день занятий пока нет.</div>'
+    }</div>`
+  );
+}
+
+function lessonCard(row) {
+  const p = getP(row.person);
+  return `<article class="planner-row">
+    <div class="lesson-time"><strong>${esc(row.starts)}</strong><small>${esc(row.ends)}</small></div>
+    <div class="planner-row-copy">
+      <span class="school-type ${row.school}">${schoolLabels[row.school]}</span>
+      <h2>${esc(row.title)}</h2>
+      <p>${esc([p?.name, row.place].filter(Boolean).join(" · "))}</p>
+    </div>
+    ${isMember() ? "" : btn("", "edit-lesson", {
+      cls: "iconbtn", icon: "dots", id: row.id, aria: "Изменить занятие " + row.title,
+    })}
+  </article>`;
+}
+
+function lessonForm(row = {}) {
+  const person = row.person || filter || S.people[0]?.id;
+  if (!person) return personForm();
+  sheet(row.id ? "Изменить занятие" : "Новое занятие",
+    `<form id="lesson-form" data-id="${row.id || ""}">
+      <label for="lesson-person">Для кого</label>
+      <select id="lesson-person">${options(S.people.map((p) => [p.id, p.name]), person)}</select>
+      ${input("lesson-title", "Название занятия", row.title, 'maxlength="100" required placeholder="Например, фортепиано"')}
+      <label for="lesson-school">Тип занятий</label>
+      <select id="lesson-school">${options(schoolTypes, row.school || "regular")}</select>
+      <label for="lesson-day">День недели</label>
+      <select id="lesson-day">${options(dayNames.map((name, index) => [index, name]), row.weekday ?? schoolDay ?? weekday(S.today))}</select>
+      <div class="planner-fields">
+        <div>${input("lesson-start", "Начало", row.starts || "09:00", 'type="time" required')}</div>
+        <div>${input("lesson-end", "Окончание", row.ends, 'type="time"')}</div>
+      </div>
+      ${input("lesson-place", "Место или заметка", row.place, 'maxlength="140" placeholder="Например, кабинет 12"')}
+      <div class="planner-form-actions">
+        <button class="btn mint">Сохранить</button>
+        ${row.id ? btn("Удалить", "confirm-delete-lesson", { id: row.id, cls: "btn line" }) : ""}
+      </div>
+    </form>`);
+}
+
+function reminderMoment(row) {
+  const date = new Intl.DateTimeFormat("sv-SE", { timeZone: row.tz, dateStyle: "short" })
+    .format(new Date(row.due * 1000));
+  return { date, time: localClock(row.due, row.tz) };
+}
+
+function reminderCard(row) {
+  const { date, time } = reminderMoment(row);
+  return `<article class="planner-row">
+    <div class="reminder-symbol ${row.state}">${ic(row.state === "done" ? "check" : "bell")}</div>
+    <div class="planner-row-copy">
+      <h2>${esc(row.title)}</h2>
+      <p>${esc(longDate(date) + " · " + time)}${row.delivered && row.state !== "done" ? " · Отправлено" : ""}</p>
+    </div>
+    ${btn("", "edit-reminder", {
+      cls: "iconbtn", icon: "dots", id: row.id, aria: "Действия для «" + row.title + "»",
+    })}
+  </article>`;
+}
+
+function remindersPage() {
+  const upcoming = S.reminders.filter((row) => row.state === "pending");
+  const completed = S.reminders.filter((row) => row.state === "done");
+  const action = `<div class="planner-hero-actions">
+    ${S.assistant ? btn("Текстом или голосом", "reminder-ask", { cls: "btn planner-primary", icon: "sparkle" }) : ""}
+    ${btn("Добавить вручную", "new-reminder", { cls: S.assistant ? "btn line" : "btn planner-primary", icon: "plus" })}
+  </div>`;
+  return (
+    plannerHeading("reminders", "Напоминания", "Личные дела с уведомлением в Telegram", action) +
+    `<section class="planner-list" aria-label="Предстоящие напоминания">
+      ${upcoming.length ? upcoming.map(reminderCard).join("") : '<div class="planner-empty">У вас пока нет предстоящих напоминаний.</div>'}
+    </section>` +
+    (completed.length
+      ? `<details class="planner-completed"><summary>Выполненные · ${completed.length}</summary>
+          <div class="planner-list">${completed.map(reminderCard).join("")}</div></details>`
+      : "")
+  );
+}
+
+function reminderForm(row = {}, fromAssistant = false) {
+  const local = row.due ? reminderMoment({ ...row, tz: S.tz }) : row;
+  if (row.state === "done") {
+    sheet(row.title, `<p>Выполнено</p>${btn("Удалить", "confirm-delete-reminder", { id: row.id, cls: "btn line" })}`);
+    return;
+  }
+  sheet(fromAssistant ? "Проверьте напоминание" : row.id ? "Изменить напоминание" : "Новое напоминание",
+    `<form id="reminder-form" data-id="${row.id || ""}">
+      ${input("reminder-title", "Что напомнить", row.title, 'maxlength="220" required placeholder="Например, забрать посылку"')}
+      <div class="planner-fields">
+        <div>${input("reminder-date", "Дата", local.date || S.today, 'type="date" required min="' + S.today + '"')}</div>
+        <div>${input("reminder-time", "Время", local.time || "", 'type="time" required')}</div>
+      </div>
+      <p class="helper">Часовой пояс · ${esc(S.tz)}</p>
+      <div class="planner-form-actions"><button class="btn mint">Сохранить</button>
+        ${row.id ? btn("Готово", "complete-reminder", { id: row.id, cls: "btn line", icon: "check" }) : ""}
+        ${row.id ? btn("Удалить", "confirm-delete-reminder", { id: row.id, cls: "btn line" }) : ""}
+      </div>
+    </form>`);
+}
+
+function assistantForm() {
+  const voice = !isDemo && canRecordVoice();
+  sheet("Напоминание из фразы",
+    `<form id="assistant-form">
+      <label for="assistant-text">Что и когда напомнить</label>
+      <textarea id="assistant-text" maxlength="700" rows="3" placeholder="Напомни забрать посылку из Ozon завтра в 17:00"></textarea>
+      <div class="planner-form-actions">
+        <button class="btn mint" id="assistant-submit">Распознать</button>
+        ${voice ? btn("Записать голос", "record-voice", { cls: "btn line", icon: "mic" }) : ""}
+      </div>
+      <p class="assistant-status" id="assistant-status" role="status"></p>
+      ${isDemo
+        ? '<p class="helper">В деморежиме можно попробовать пример с «завтра в 17:00».</p>'
+        : `<p class="helper">Фразу и голос распознаёт Groq. Голосовое можно также <a href="${botUrl}">отправить боту</a>.</p>`}
+    </form>`);
+}
+
+async function parseReminder(path, body) {
+  const form = $("assistant-form");
+  if (!form) return;
+  const controls = [...form.querySelectorAll("button")];
+  controls.forEach((button) => (button.disabled = true));
+  $("assistant-status").textContent = "Распознаём…";
+  try {
+    const result = await call(path, day, body, space);
+    if (!dialog.open || $("assistant-form") !== form) return;
+    if (result.text) $("assistant-text").value = result.text;
+    if (result.question) $("assistant-status").textContent = result.question;
+    else reminderForm(result, true);
+  } catch (error) {
+    if (dialog.open && $("assistant-form") === form)
+      $("assistant-status").textContent = error.message;
+  } finally {
+    controls.forEach((button) => (button.disabled = false));
+  }
+}
+
+async function toggleRecording(button) {
+  if (stopVoice) {
+    stopVoice();
+    return;
+  }
+  const mainButton = $("assistant-submit");
+  const status = $("assistant-status");
+  button.disabled = true;
+  mainButton.disabled = true;
+  status.textContent = "Подключаем микрофон…";
+  const controller = new AbortController();
+  voiceController = controller;
+  const reset = () => {
+    stopVoice = null;
+    voiceController = null;
+    button.textContent = "Записать голос";
+    mainButton.disabled = false;
+    button.disabled = false;
+  };
+  try {
+    stopVoice = await recordVoice(controller.signal, (audio) => {
+      reset();
+      parseReminder("reminder-voice", audio);
+    }, () => {
+      reset();
+      status.textContent = "Запись не получилась. Попробуйте ещё раз или отправьте голосовое в чат бота.";
+    });
+    if (controller.signal.aborted) return;
+    button.textContent = "Остановить запись";
+    button.disabled = false;
+    status.textContent = "Записываем…";
+  } catch {
+    if (controller.signal.aborted) return;
+    reset();
+    status.textContent = "Микрофон недоступен. Разрешите доступ или отправьте голосовое в чат бота.";
+  }
+}
+
 function render() {
   $("topnav").innerHTML = $("bottomnav").innerHTML = renderNav();
   $("mode").innerHTML =
@@ -485,6 +723,18 @@ function render() {
     ic(isDemo ? "eye" : "bell") +
     (isDemo ? "Деморежим" : "Личный кабинет") +
     "</span>";
+  const switcher = (S.spaces?.length || 0) > 1
+    ? '<label class="space-switch">Расписание <select id="space-switch">' +
+      options(S.spaces.map((s) => [s.id, s.name]), S.space) +
+      "</select></label>"
+    : "";
+  if (section !== "vitamins") {
+    $("app").innerHTML =
+      '<div class="planner-page">' +
+      (section === "school" ? switcher + schoolPage() : remindersPage()) +
+      "</div>";
+    return;
+  }
   const today = tab === "today",
     family = tab === "family";
   const head = today
@@ -512,24 +762,17 @@ function render() {
       ? btn("Новый курс", "new-course", { cls: "btn accent", icon: "plus" })
       : "";
   $("app").innerHTML =
-    '<div class="pagehead"><div><h1>' +
+    '<nav class="vitamin-nav" aria-label="Приём витаминов">' + vitaminNav() + '</nav><div class="pagehead"><div><h1>' +
     esc(head) +
     "</h1><p>" +
     esc(desc) +
     "</p></div>" +
     add +
     "</div>" +
-    ((S.spaces?.length || 0) > 1
-      ? '<label class="space-switch">Расписание <select id="space-switch">' +
-        options(
-          S.spaces.map((s) => [s.id, s.name]),
-          S.space,
-        ) +
-        "</select></label>"
-      : "") +
+    switcher +
     (today ? dashboard() : family ? familyPage() : coursesPage()) +
     (isDemo
-      ? '<p class="helper">Деморежим · Пример семьи хранится в этом браузере. Личные напоминания — в <a href="https://t.me/MamaScheduler_bot">Telegram-боте</a>.</p>'
+      ? '<p class="helper">Деморежим · Пример семьи хранится в этом браузере. Личные напоминания — в <a href="' + botUrl + '">Telegram-боте</a>.</p>'
       : "");
 }
 async function load(value = day) {
@@ -657,7 +900,7 @@ function sharingSection(p) {
   let actions = "";
   if (isDemo)
     actions =
-      '<a class="mini" href="https://t.me/MamaScheduler_bot">Открыть Telegram-бота</a>';
+      '<a class="mini" href="' + botUrl + '">Открыть Telegram-бота</a>';
   else {
     if (!connected)
       actions += btn(
@@ -1150,6 +1393,53 @@ async function onClick(event) {
         filter = 0;
         await load(S.today);
         break;
+      case "section":
+        section = id;
+        filter = 0;
+        render();
+        window.scrollTo(0, 0);
+        break;
+      case "school-day":
+        schoolDay = Number(id);
+        render();
+        break;
+      case "new-lesson":
+        lessonForm();
+        break;
+      case "edit-lesson":
+        lessonForm(S.lessons.find((row) => row.id === Number(id)));
+        break;
+      case "new-reminder":
+        reminderForm();
+        break;
+      case "edit-reminder":
+        reminderForm(S.reminders.find((row) => row.id === Number(id)));
+        break;
+      case "reminder-ask":
+        assistantForm();
+        break;
+      case "record-voice":
+        await toggleRecording(el);
+        break;
+      case "confirm-delete-lesson":
+      case "confirm-delete-reminder":
+        sheet("Удалить запись?", btn("Удалить", act.replace("confirm-", ""), { id, cls: "btn accent" }));
+        break;
+      case "delete-lesson":
+        if (await save("delete-lesson", { id: Number(id) })) {
+          close();
+          toast("Занятие удалено");
+        }
+        break;
+      case "complete-reminder":
+      case "delete-reminder": {
+        const row = S.reminders.find((item) => item.id === Number(id));
+        if (row && await save("reminder-action", { id: row.id, version: row.version, op: act === "delete-reminder" ? "delete" : "done" })) {
+          close();
+          toast(act === "delete-reminder" ? "Напоминание удалено" : "Готово");
+        }
+        break;
+      }
       case "tab":
         tab = id;
         filter = 0;
@@ -1183,7 +1473,7 @@ async function onClick(event) {
         personForm(false, getP(id));
         break;
       case "invite": {
-        const url = "https://t.me/MamaScheduler_bot?start=pick_" + Number(id);
+        const url = botUrl + "?start=pick_" + Number(id);
         if (tg?.openTelegramLink) {
           tg.openTelegramLink(url);
           tg.close();
@@ -1407,6 +1697,44 @@ document.addEventListener("submit", async (e) => {
       if (data) {
         courseSheet(data.result, true);
       }
+    } else if (form.id === "lesson-form") {
+      const starts = $("lesson-start").value;
+      const ends = $("lesson-end").value;
+      if (ends && ends <= starts) throw Error("Окончание должно быть позже начала.");
+      const selected = Number($("lesson-day").value);
+      if (await save("lesson", {
+        ...(form.dataset.id ? { id: Number(form.dataset.id) } : {}),
+        person: Number($("lesson-person").value),
+        title: $("lesson-title").value.trim(),
+        school: $("lesson-school").value,
+        weekday: selected,
+        starts,
+        ends,
+        place: $("lesson-place").value.trim(),
+      })) {
+        schoolDay = selected;
+        filter = 0;
+        close();
+        render();
+        toast("Занятие сохранено");
+      }
+    } else if (form.id === "reminder-form") {
+      const row = S.reminders.find((item) => item.id === Number(form.dataset.id));
+      if (await save("reminder", {
+        ...(row ? { id: row.id, version: row.version } : {}),
+        title: $("reminder-title").value.trim(),
+        date: $("reminder-date").value,
+        time: $("reminder-time").value,
+      })) {
+        close();
+        toast(isDemo ? "Сохранено в деморежиме" : "Напоминание сохранено");
+      }
+    } else if (form.id === "assistant-form") {
+      if ($("assistant-submit").disabled) return;
+      const text = $("assistant-text").value.trim();
+      if (!text) throw Error("Введите дело и время.");
+      $("form-error").textContent = "";
+      await parseReminder("reminder-parse", { text });
     } else if (form.id === "later-form") {
       await doAction(form.dataset.id, "snooze", {
         minutes: Number($("minutes").value),
@@ -1423,6 +1751,11 @@ document.addEventListener("submit", async (e) => {
   } catch (ex) {
     err(ex);
   }
+});
+dialog.addEventListener("close", () => {
+  voiceController?.abort();
+  voiceController = null;
+  stopVoice = null;
 });
 dialog.addEventListener("click", (e) => {
   if (e.target === dialog) {
@@ -1448,7 +1781,7 @@ function showLoadError(e) {
   $("app").innerHTML =
     '<section class="panel empty-state"><h2>Не удалось открыть расписание</h2><p>' +
     esc(e.message) +
-    '</p><a href="https://t.me/MamaScheduler_bot">Открыть Telegram-бота</a></section>';
+    '</p><a href="' + botUrl + '">Открыть Telegram-бота</a></section>';
 }
 load()
   .then(() => {

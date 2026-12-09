@@ -12,7 +12,7 @@ StateDirectory=artlife-family
 StateDirectoryMode=0700
 UMask=0077
 ExecStartPre=/usr/bin/python3 -c "import core; core.initialize()"
-ExecStart=/usr/bin/python3 -m waitress --listen=127.0.0.1:8765 --max-request-body-size=40000 --max-request-header-size=32000 web:app
+ExecStart=/usr/bin/python3 -m waitress --listen=127.0.0.1:8765 --max-request-body-size=2110000 --max-request-header-size=32000 web:app
 Restart=on-failure
 RestartSec=3
 NoNewPrivileges=yes

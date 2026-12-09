@@ -75,6 +75,18 @@ def initialize():
           UNIQUE(course,day,clock));
         CREATE INDEX IF NOT EXISTS due_queue ON doses(notify,lease);
         CREATE INDEX IF NOT EXISTS household_day ON doses(owner,day,due);
+        CREATE TABLE IF NOT EXISTS lessons (
+          id INTEGER PRIMARY KEY AUTOINCREMENT, person INTEGER NOT NULL REFERENCES people(id),
+          title TEXT NOT NULL, school TEXT NOT NULL, weekday INTEGER NOT NULL,
+          starts TEXT NOT NULL, ends TEXT NOT NULL, place TEXT NOT NULL);
+        CREATE INDEX IF NOT EXISTS lessons_person ON lessons(person,weekday,starts);
+        CREATE TABLE IF NOT EXISTS reminders (
+          id INTEGER PRIMARY KEY AUTOINCREMENT, actor INTEGER NOT NULL, title TEXT NOT NULL,
+          due INTEGER NOT NULL, tz TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'pending',
+          version INTEGER NOT NULL DEFAULT 1, delivered INTEGER, lease INTEGER NOT NULL DEFAULT 0,
+          source INTEGER, UNIQUE(actor,source));
+        CREATE INDEX IF NOT EXISTS reminders_actor ON reminders(actor,state,due);
+        CREATE INDEX IF NOT EXISTS reminders_queue ON reminders(state,delivered,due,lease);
         CREATE TABLE IF NOT EXISTS requests (
           owner INTEGER NOT NULL, request_id TEXT NOT NULL, kind TEXT NOT NULL, result INTEGER,
           PRIMARY KEY(owner,request_id));

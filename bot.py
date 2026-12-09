@@ -14,9 +14,13 @@ from pathlib import Path
 from urllib.parse import urlencode
 
 import core
+import planner
+import reminder_ai
 
 LOG = logging.getLogger("artlife")
 TOKEN = os.environ.get("BOT_TOKEN", "")
+BOT_NAME = os.getenv("BOT_USERNAME", "MamaManage_bot")
+OFFSET_KEY = "offset:" + TOKEN.partition(":")[0]
 URL_FILE = Path(os.getenv("PUBLIC_URL_FILE", "/run/artlife-ingress/url"))
 ICON = {
     "sun": "☀️",
@@ -162,11 +166,85 @@ def launch_button(label, url):
     )
 
 
+def reminder_url(url):
+    return url.rstrip("/") + "/?section=reminders" if url else ""
+
+
+def voice_text(voice):
+    core.require(
+        reminder_ai.enabled(),
+        "Голосовой ввод пока недоступен. Добавьте напоминание вручную.",
+    )
+    core.require(
+        voice.get("duration", 0) <= 60
+        and voice.get("file_size", 0) <= reminder_ai.MAX_AUDIO,
+        "Запишите голосовое сообщение до одной минуты.",
+    )
+    path = api("getFile", file_id=voice["file_id"])["file_path"]
+    try:
+        with urllib.request.urlopen(
+            f"https://api.telegram.org/file/bot{TOKEN}/{path}", timeout=15
+        ) as response:
+            audio = response.read(reminder_ai.MAX_AUDIO + 1)
+    except OSError:
+        raise ValueError("Не удалось скачать запись. Отправьте её ещё раз.") from None
+    return reminder_ai.transcribe(audio, "audio/ogg")
+
+
+def draft_message(msg, phrase, now, url):
+    chat = msg["chat"]["id"]
+    source = msg["message_id"]
+    with core.transaction() as db:
+        timezone = planner.chat_timezone(db, chat)
+        draft = planner.draft_for_message(db, chat, source)
+    try:
+        if draft is None:
+            if "voice" in msg:
+                phrase = voice_text(msg["voice"])
+            if not phrase:
+                raise ValueError(
+                    "Напишите дело и время. Например, «Напомни завтра в 17:00 забрать заказ»."
+                )
+            result = reminder_ai.analyze(phrase, timezone, now)
+            if result.get("question"):
+                raise ValueError(result["question"])
+            with core.transaction() as db:
+                draft = planner.save_draft(
+                    db, chat, source, result, timezone, core.timestamp()
+                )
+    except ValueError as error:
+        api(
+            "sendMessage",
+            chat_id=chat,
+            text=str(error),
+            **launch_button("Открыть напоминания", reminder_url(url)),
+        )
+        return
+    if draft["state"] != "draft" or draft["due"] <= now:
+        return
+    moment = datetime.fromtimestamp(draft["due"], core.zone(draft["tz"]))
+    api(
+        "sendMessage",
+        chat_id=chat,
+        text=f"🔔 {draft['title']}\n{moment:%d.%m.%Y · %H:%M} ({draft['tz']})\n\nДобавить напоминание?",
+        reply_markup={
+            "inline_keyboard": [
+                [
+                    {"text": "Сохранить", "callback_data": f"rd-save:{draft['id']}"},
+                    {"text": "Отмена", "callback_data": f"rd-cancel:{draft['id']}"},
+                ]
+            ]
+        },
+    )
+
+
 def private_message(msg):
     chat = msg["chat"]["id"]
     words = msg.get("text", "").split(maxsplit=1)
     shared = msg.get("users_shared")
-    if not shared and (not words or words[0] not in ("/start", "/today", "/help")):
+    command = words[0].lower().rstrip(",:!") if words else ""
+    personal = command in ("/remind", "напомни", "напомните") or "voice" in msg
+    if not shared and not personal and command not in ("/start", "/today", "/help"):
         return
     now = core.timestamp()
     url = public_url()
@@ -174,7 +252,10 @@ def private_message(msg):
         db.execute("UPDATE households SET reachable=1 WHERE owner=?", (chat,))
         db.execute("UPDATE members SET reachable=1 WHERE chat=?", (chat,))
         available = core.spaces(db, chat)
-    arg = words[1] if len(words) == 2 and words[0] == "/start" else ""
+    if personal:
+        draft_message(msg, words[1] if len(words) == 2 else "", now, url)
+        return
+    arg = words[1] if len(words) == 2 and command == "/start" else ""
     try:
         if shared:
             with core.transaction() as db:
@@ -184,7 +265,7 @@ def private_message(msg):
                 token = core.address_invitation(
                     db, chat, shared.get("request_id"), user.get("user_id"), now
                 )
-            join = "https://t.me/MamaScheduler_bot?start=join_" + token
+            join = f"https://t.me/{BOT_NAME}?start=join_" + token
             note = "Открой приглашение и нажми «Старт». Твоё расписание уже готово."
             username = user.get("username", "")
             if re.fullmatch(r"[A-Za-z0-9_]{1,32}", username):
@@ -264,9 +345,43 @@ def private_message(msg):
         chat_id=chat,
         text="🌿 Откройте своё расписание, чтобы посмотреть курсы и отметить приём."
         if member
-        else "🌿 Артлайф · Семейная аптечка\n\nДобавьте себя или близкого и задайте время приёма. В карточке близкого можно подключить напоминания для него.",
-        **launch_button("Открыть расписание", url),
+        else "🌿 Семейный планер\n\nОткройте приложение, чтобы запланировать витамины, уроки или личное напоминание. Можно написать «Напомни завтра в 17:00 забрать заказ» или отправить голосовое.",
+        **launch_button("Открыть приложение", url),
     )
+
+
+def reminder_callback(cb, actor, data):
+    parts = data.split(":")
+    op = parts[0]
+    now = core.timestamp()
+    try:
+        with core.transaction() as db:
+            if op in ("rd-save", "rd-cancel") and len(parts) == 2:
+                planner.confirm_draft(db, actor, int(parts[1]), now, op == "rd-save")
+                notice = (
+                    "Напоминание сохранено" if op == "rd-save" else "Черновик отменён"
+                )
+            elif op in ("rem-done", "rem-later") and len(parts) == 3:
+                planner.reminder_action(
+                    db, actor, int(parts[1]), int(parts[2]), op[4:], now
+                )
+                notice = "Готово" if op == "rem-done" else "Напомню через 10 минут"
+            else:
+                raise ValueError("Неизвестное действие")
+    except ValueError as error:
+        api("answerCallbackQuery", callback_query_id=cb["id"], text=str(error)[:150])
+        return
+    api("answerCallbackQuery", callback_query_id=cb["id"], text=notice)
+    try:
+        api(
+            "editMessageReplyMarkup",
+            chat_id=actor,
+            message_id=cb["message"]["message_id"],
+            reply_markup={"inline_keyboard": []},
+        )
+    except TelegramError as error:
+        if error.code not in (400, 403):
+            raise
 
 
 def update(item):
@@ -279,8 +394,12 @@ def update(item):
         if cb.get("message", {}).get("chat", {}).get("id") != owner:
             api("answerCallbackQuery", callback_query_id=cb["id"])
             return
+        data = cb.get("data", "")
+        if data.startswith(("rd-", "rem-")):
+            reminder_callback(cb, owner, data)
+            return
         try:
-            op, value = cb.get("data", "").split(":")
+            op, value = data.split(":")
             did = int(value)
             core.require(
                 op in ("taken", "snooze", "skipped", "undo"), "Неизвестное действие"
@@ -410,6 +529,73 @@ def dispatch():
             )
 
 
+def dispatch_reminders():
+    now = core.timestamp()
+    with core.transaction() as db:
+        db.execute(
+            "DELETE FROM reminders WHERE state IN ('draft','cancelled') AND due<?",
+            (now - 7 * 86400,),
+        )
+        jobs = list(
+            db.execute(
+                """SELECT * FROM reminders WHERE state='pending' AND due<=?
+               AND delivered IS NULL AND lease<=? ORDER BY due,id LIMIT 12""",
+                (now, now),
+            )
+        )
+        for row in jobs:
+            db.execute(
+                "UPDATE reminders SET lease=? WHERE id=?", (now + 600, row["id"])
+            )
+    for row in jobs:
+        rid, version, actor = row["id"], row["version"], row["actor"]
+        with core.transaction() as db:
+            valid = db.execute(
+                "SELECT 1 FROM reminders WHERE id=? AND version=? AND state='pending' AND delivered IS NULL",
+                (rid, version),
+            ).fetchone()
+        if not valid:
+            continue
+        keys = [
+            [
+                {"text": "✓ Готово", "callback_data": f"rem-done:{rid}:{version}"},
+                {"text": "Через 10 мин", "callback_data": f"rem-later:{rid}:{version}"},
+            ]
+        ]
+        url = reminder_url(public_url())
+        if url:
+            keys.append([{"text": "Открыть напоминания", "web_app": {"url": url}}])
+        try:
+            sent = api(
+                "sendMessage",
+                chat_id=actor,
+                text=f"🔔 {row['title']}",
+                reply_markup={"inline_keyboard": keys},
+            )
+        except (OSError, TelegramError) as error:
+            wait = 3600 if getattr(error, "code", None) in (400, 403) else 60
+            with core.transaction() as db:
+                db.execute(
+                    "UPDATE reminders SET lease=? WHERE id=? AND version=?",
+                    (
+                        core.timestamp() + max(wait, getattr(error, "wait", 0)),
+                        rid,
+                        version,
+                    ),
+                )
+            continue
+        with core.transaction() as db:
+            saved = db.execute(
+                "UPDATE reminders SET delivered=?,lease=0 WHERE id=? AND version=? AND state='pending'",
+                (core.timestamp(), rid, version),
+            ).rowcount
+        if not saved:
+            try:
+                api("deleteMessage", chat_id=actor, message_id=sent["message_id"])
+            except TelegramError:
+                pass
+
+
 def scheduler():
     previous = ""
     while True:
@@ -420,7 +606,7 @@ def scheduler():
                     "setChatMenuButton",
                     menu_button={
                         "type": "web_app",
-                        "text": "Расписание",
+                        "text": "Планер",
                         "web_app": {"url": url},
                     },
                 )
@@ -428,6 +614,7 @@ def scheduler():
         except (OSError, TelegramError, ValueError) as e:
             LOG.warning("Menu update will retry (%s)", type(e).__name__)
         try:
+            dispatch_reminders()
             dispatch()
         except (OSError, TelegramError, sqlite3.Error, ValueError) as e:
             LOG.warning("Delivery will retry (%s)", type(e).__name__)
@@ -439,7 +626,13 @@ def main():
     logging.basicConfig(level=logging.INFO)
     threading.Thread(target=scheduler, daemon=True).start()
     with core.transaction() as db:
-        saved = db.execute("SELECT value FROM bot_state WHERE key='offset'").fetchone()
+        saved = db.execute(
+            "SELECT value FROM bot_state WHERE key=?", (OFFSET_KEY,)
+        ).fetchone()
+        if not saved and OFFSET_KEY == "offset:9088527723":
+            saved = db.execute(
+                "SELECT value FROM bot_state WHERE key='offset'"
+            ).fetchone()
     offset = int(saved[0]) if saved else 0
     while True:
         try:

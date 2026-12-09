@@ -83,33 +83,10 @@ a {
   gap: 24px;
 }
 .brand {
-  display: flex;
-  align-items: center;
-  gap: 11px;
-  line-height: 1.12;
-}
-.brandmark {
-  width: 40px;
-  height: 40px;
-  border-radius: 13px;
-  background: var(--mint);
-  display: grid;
-  place-items: center;
-  color: #19383a;
-  font-size: 28px;
-  line-height: 1;
-  font-weight: 800;
-}
-.brand strong {
-  display: block;
-  font-size: 21px;
-  letter-spacing: -1px;
-}
-.brand small {
-  display: block;
-  color: var(--muted);
-  font-size: 12px;
-  margin-top: 4px;
+  font-size: 19px;
+  font-weight: 720;
+  line-height: 1.15;
+  letter-spacing: -0.5px;
 }
 .navbtn,
 .tag,
@@ -927,17 +904,8 @@ dialog::backdrop {
     min-height: 64px;
     gap: 10px;
   }
-  .brandmark {
-    width: 34px;
-    height: 34px;
-    border-radius: 10px;
-    font-size: 24px;
-  }
-  .brand strong {
-    font-size: 18px;
-  }
-  .brand small {
-    font-size: 11px;
+  .brand {
+    font-size: 17px;
   }
   .mode {
     font-size: 12px;
@@ -1199,5 +1167,276 @@ dialog::backdrop {
     scroll-behavior: auto !important;
     transition: none !important;
     animation: none !important;
+  }
+}
+
+.section-nav {
+  min-height: 48px;
+  padding: 4px 13px 4px 8px;
+  border: 1px solid transparent;
+  white-space: nowrap;
+}
+.section-nav .section-icon {
+  width: 35px;
+  height: 35px;
+  object-fit: contain;
+  flex: none;
+}
+.section-nav.active {
+  color: #eef7ff;
+  background: linear-gradient(158deg, #ffffff15, #ffffff06);
+  border-color: #ffffff25;
+  box-shadow: inset 0 1px 0 #ffffff19, 0 5px 16px #07132329;
+}
+.section-nav.school.active {
+  border-color: #c4b8ff52;
+}
+.section-nav.reminders.active {
+  border-color: #f9d1a256;
+}
+.vitamin-nav {
+  width: max-content;
+  max-width: 100%;
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  margin-top: 21px;
+  background: #142438;
+  border: 1px solid #eef5ff16;
+  border-radius: 14px;
+}
+.vitamin-nav .navbtn {
+  min-height: 36px;
+  padding: 0 12px;
+}
+.vitamin-nav + .pagehead {
+  margin-top: 22px;
+}
+.planner-page {
+  width: min(100%, 840px);
+  margin: 30px auto 0;
+}
+.planner-heading {
+  --planner-accent: #d3c7f7;
+  --planner-dark: #302347;
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(72px, 22vw, 173px);
+  align-items: center;
+  min-height: 186px;
+  padding: clamp(18px, 3.2vw, 33px);
+  overflow: hidden;
+  border-radius: 24px;
+  border: 1px solid #ccccff33;
+  background: radial-gradient(ellipse at 92% 5%, #7462a16b, transparent 52%),
+    linear-gradient(136deg, #27324a, #20253c);
+  box-shadow: inset 0 1px 0 #ffffff15, 0 16px 48px #07132233;
+  margin-bottom: 20px;
+}
+.planner-heading.reminders {
+  --planner-accent: #ffd3a1;
+  --planner-dark: #382a25;
+  border-color: #f4c29432;
+  background: radial-gradient(ellipse at 92% 5%, #ecaa6352, transparent 52%),
+    linear-gradient(136deg, #2d3244, #312b35);
+}
+.planner-heading h1 {
+  font-size: clamp(28px, 5vw, 44px);
+  letter-spacing: -0.045em;
+  line-height: 1.04;
+  margin: 0;
+}
+.planner-heading p {
+  color: #d6deed;
+  font-size: clamp(14px, 2.5vw, 16px);
+  margin: 8px 0 16px;
+}
+.planner-heading .section-icon {
+  width: 100%;
+  height: auto;
+  filter: drop-shadow(0 10px 18px #13152348);
+}
+.planner-primary {
+  background: var(--planner-accent);
+  color: var(--planner-dark);
+}
+.planner-hero-actions,
+.planner-form-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.planner-form-actions {
+  margin-top: 16px;
+}
+.planner-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.planner-fields input {
+  min-width: 0;
+}
+.school-week {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 5px;
+  padding: 5px;
+  margin-bottom: 12px;
+  border: 1px solid #ffffff15;
+  border-radius: 16px;
+  background: #142438;
+}
+.school-week .chip {
+  min-height: 38px;
+  padding: 4px 0;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #b7c8dd;
+}
+.school-week .sel {
+  color: #eee8ff;
+  border-color: #cab4ff50;
+  background: #b399f32c;
+}
+.planner-list {
+  display: grid;
+  gap: 8px;
+}
+.planner-row {
+  display: grid;
+  grid-template-columns: 61px minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: center;
+  background: #192b3e;
+  padding: 12px 14px;
+  min-height: 72px;
+  border: 1px solid #aec5e121;
+  border-radius: 15px;
+}
+.lesson-time {
+  display: grid;
+  align-content: center;
+  gap: 2px;
+  min-height: 42px;
+  padding-left: 5px;
+  font-variant-numeric: tabular-nums;
+}
+.lesson-time strong {
+  font-size: 19px;
+  font-weight: 650;
+}
+.lesson-time small {
+  color: var(--muted);
+  font-size: 13px;
+}
+.school-type {
+  color: #b8d2ef;
+  font-size: 12px;
+}
+.school-type.music {
+  color: #e0c4fb;
+}
+.school-type.other {
+  color: #a7dbcc;
+}
+.planner-row-copy h2 {
+  margin: 2px 0;
+  font-size: 16px;
+  overflow-wrap: anywhere;
+}
+.planner-row-copy p {
+  margin: 3px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.planner-empty {
+  padding: 23px 16px;
+  border: 1px solid #ffffff15;
+  border-radius: 15px;
+  color: var(--muted);
+}
+.reminder-symbol {
+  width: 39px;
+  height: 39px;
+  display: grid;
+  place-items: center;
+  border: 1px solid #ffdbaa26;
+  border-radius: 11px;
+  color: #ffd8ae;
+  background: #cc975228;
+  margin-left: 4px;
+}
+.reminder-symbol.done {
+  color: var(--mint);
+  border-color: #99dfd02c;
+  background: #99dfd022;
+}
+.planner-completed {
+  color: var(--muted);
+  padding-top: 17px;
+}
+.planner-completed summary {
+  padding: 8px 2px;
+  cursor: pointer;
+}
+.assistant-status:empty {
+  display: none;
+}
+.assistant-status {
+  color: var(--mint);
+  margin: 12px 0 0;
+}
+@media (max-width: 850px) {
+  .section-nav {
+    padding-right: 8px;
+  }
+  .top-inner {
+    gap: 10px;
+  }
+}
+@media (max-width: 760px) {
+  #bottomnav {
+    gap: 5px;
+    background: #142538ed;
+  }
+  #bottomnav .section-nav {
+    min-height: 55px;
+    gap: 0;
+    padding: 1px 3px 4px;
+  }
+  .section-nav .section-icon {
+    width: 32px;
+    height: 32px;
+  }
+  .vitamin-nav .navbtn {
+    flex-direction: row;
+    gap: 5px;
+    font-size: 13px;
+  }
+  .vitamin-nav .navbtn.active {
+    background: #294246;
+  }
+  .vitamin-nav .ic {
+    width: 15px;
+    height: 15px;
+  }
+  .planner-page {
+    margin-top: 17px;
+  }
+  .planner-heading {
+    min-height: 161px;
+  }
+  .planner-row {
+    grid-template-columns: 54px minmax(0, 1fr) auto;
+    gap: 9px;
+    padding: 10px;
+  }
+  .planner-hero-actions .btn,
+  .planner-heading > div > .btn {
+    min-height: 38px;
+    padding: 7px 10px;
+    font-size: 13px;
   }
 }

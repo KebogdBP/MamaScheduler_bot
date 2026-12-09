@@ -1,3 +1,6 @@
+import { botName } from "/config.js";
+
+export const botUrl = "https://t.me/" + botName;
 export const faces = {
   sun: "☀️",
   fox: "🦊",
@@ -144,6 +147,17 @@ function demoState(day) {
   const today = dateOf(new Date());
   day = day || today;
   demo.history ||= {};
+  demo.lessons ??= [
+    [1, 1, "Математика", "regular", weekday(today), "08:30", "09:15", "Кабинет 12"],
+    [2, 1, "Фортепиано", "music", weekday(today), "15:30", "16:15", "Музыкальная школа"],
+    [3, 2, "Английский", "regular", weekday(today), "10:00", "10:45", "Кабинет 7"],
+    [4, 2, "Рисование", "other", (weekday(today) + 1) % 7, "17:00", "18:00", "Студия"],
+  ].map(([id, person, title, school, weekday, starts, ends, place]) =>
+    ({ id, person, title, school, weekday, starts, ends, place }),
+  );
+  demo.reminders ??= [
+    { id: 1, title: "Забрать посылку из Ozon", due: inZone(shift(today, 1), "17:00", deviceZone), tz: deviceZone, state: "pending", version: 1 },
+  ];
   const doses = Object.values(demo.history)
     .filter((d) => d.day === day)
     .map((d) => ({ ...d, ...demo.logs[d.id] }));
@@ -190,6 +204,9 @@ function demoState(day) {
     people: demo.people,
     courses: demo.courses,
     doses,
+    lessons: [...demo.lessons].sort((a, b) => a.weekday - b.weekday || a.starts.localeCompare(b.starts)),
+    reminders: [...demo.reminders].sort((a, b) => b.state.localeCompare(a.state) || (a.state === "done" ? b.due - a.due : a.due - b.due)),
+    assistant: true,
     day,
     today,
     tz: deviceZone,
@@ -208,13 +225,14 @@ export async function call(path, day = "", body = null, space = "") {
       path +
       "?" +
       new URLSearchParams({ day, tz: deviceZone, space });
+    const audio = body instanceof Blob;
     const res = await fetch(url, {
       method: body ? "POST" : "GET",
       headers: {
-        "Content-Type": "application/json",
+        "Content-Type": audio ? body.type : "application/json",
         "X-Telegram-Init-Data": tg?.initData || "",
       },
-      ...(body ? { body: JSON.stringify(body) } : {}),
+      ...(body ? { body: audio ? body : JSON.stringify(body) } : {}),
     });
     const data = await res.json();
     if (!res.ok) {
@@ -230,7 +248,34 @@ export async function call(path, day = "", body = null, space = "") {
     } catch {}
     demo ||= seed();
   }
+  demoState(day);
+  if (path === "reminder-voice") throw Error("Голосовой ввод доступен в Telegram.");
+  if (path === "reminder-parse") return demoDraft(body.text);
   let result = null;
+  if (path === "lesson") {
+    result = body.id || Math.max(0, ...demo.lessons.map((row) => row.id)) + 1;
+    demo.lessons = demo.lessons.filter((row) => row.id !== result);
+    demo.lessons.push({ ...body, id: result });
+  }
+  if (path === "delete-lesson")
+    demo.lessons = demo.lessons.filter((row) => row.id !== body.id);
+  if (path === "reminder") {
+    const due = inZone(body.date, body.time, deviceZone);
+    if (!Number.isFinite(due) || due <= now()) throw Error("Выберите время в будущем.");
+    result = body.id || Math.max(0, ...demo.reminders.map((row) => row.id)) + 1;
+    demo.reminders = demo.reminders.filter((row) => row.id !== result);
+    demo.reminders.push({
+      id: result, title: body.title, due, tz: deviceZone, state: "pending",
+      version: (body.version || 0) + 1,
+    });
+  }
+  if (path === "reminder-action") {
+    const reminder = demo.reminders.find((row) => row.id === body.id);
+    if (body.op === "delete") demo.reminders = demo.reminders.filter((row) => row !== reminder);
+    if (body.op === "done") reminder.state = "done";
+    if (body.op === "later") reminder.due = now() + 600;
+    reminder.version++;
+  }
   if (path === "person") {
     result = body.id || Math.max(0, ...demo.people.map((p) => p.id)) + 1;
     const p = demo.people.find((p) => p.id === result);
@@ -276,4 +321,17 @@ export async function call(path, day = "", body = null, space = "") {
     localStorage.setItem(demoKey, JSON.stringify(demo));
   } catch {}
   return { ...state, result };
+}
+
+
+function demoDraft(text) {
+  const match = text.trim().match(
+    /^(?:напомни(?:те)?[,:]?\s+)?(.+?)\s+(?:(завтра|сегодня)\s+)?в\s+((?:[01]?[0-9]|2[0-3]):[0-5][0-9]|пять(?: часов)? вечера)[.!]?$/iu,
+  );
+  if (!match) return { text, question: "В деморежиме попробуйте «Напомни забрать посылку из Ozon завтра в 17:00»." };
+  const time = match[3].startsWith("пять") ? "17:00" : match[3].padStart(5, "0");
+  const date = shift(dateOf(new Date()), match[2]?.toLowerCase() === "завтра" ? 1 : 0);
+  if (inZone(date, time, deviceZone) <= now())
+    return { text, question: "Укажите время в будущем, например «завтра в 17:00»." };
+  return { text, title: match[1], date, time };
 }
