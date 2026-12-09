@@ -1,0 +1,22 @@
+[Unit]
+Description=MamaPlanner Telegram reminders
+After=network-online.target mamaplanner-web.service
+Wants=network-online.target
+[Service]
+User=mamaplanner
+WorkingDirectory=/srv/mamaplanner/app
+EnvironmentFile=/etc/mamaplanner/bot.env
+Environment=MAMAPLANNER_DB=/var/lib/mamaplanner/family.sqlite3
+Environment=PYTHONDONTWRITEBYTECODE=1
+StateDirectory=mamaplanner
+StateDirectoryMode=0700
+UMask=0077
+ExecStart=/usr/bin/python3 /srv/mamaplanner/app/bot.py
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+[Install]
+WantedBy=multi-user.target

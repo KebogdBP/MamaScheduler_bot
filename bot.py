@@ -17,11 +17,11 @@ import core
 import planner
 import reminder_ai
 
-LOG = logging.getLogger("artlife")
+LOG = logging.getLogger("mamaplanner")
 TOKEN = os.environ.get("BOT_TOKEN", "")
 BOT_NAME = os.getenv("BOT_USERNAME", "MamaManage_bot")
 OFFSET_KEY = "offset:" + TOKEN.partition(":")[0]
-URL_FILE = Path(os.getenv("PUBLIC_URL_FILE", "/run/artlife-ingress/url"))
+URL_FILE = Path(os.getenv("PUBLIC_URL_FILE", "/run/mamaplanner-ingress/url"))
 ICON = {
     "sun": "☀️",
     "fox": "🦊",

@@ -6,11 +6,11 @@ import subprocess
 import sys
 from pathlib import Path
 
-target = Path("/run/artlife-ingress/url")
+target = Path("/run/mamaplanner-ingress/url")
 found_url = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com\b")
 with subprocess.Popen(
     [
-        "/srv/artlife/bin/cloudflared",
+        "/srv/mamaplanner/bin/cloudflared",
         "tunnel",
         "--no-autoupdate",
         "--protocol",

@@ -9,7 +9,7 @@ from contextlib import closing, contextmanager
 from datetime import date, datetime
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-DB = os.getenv("ARTLIFE_DB", "family.sqlite3")
+DB = os.getenv("MAMAPLANNER_DB", "family.sqlite3")
 ICONS = ("sun", "fox", "bear", "leaf", "star", "heart")
 ART = ("bottle", "capsules", "blister")
 MEALS = ("", "До еды", "Во время еды", "После еды", "Независимо от еды")

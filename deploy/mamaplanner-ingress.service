@@ -1,12 +1,12 @@
 [Unit]
-Description=Artlife Mini App HTTPS ingress
-After=network-online.target artlife-web.service
+Description=MamaPlanner Mini App HTTPS ingress
+After=network-online.target mamaplanner-web.service
 Wants=network-online.target
 [Service]
 DynamicUser=yes
-RuntimeDirectory=artlife-ingress
+RuntimeDirectory=mamaplanner-ingress
 RuntimeDirectoryMode=0755
-ExecStart=/usr/bin/python3 /srv/artlife/app/deploy/ingress.py
+ExecStart=/usr/bin/python3 /srv/mamaplanner/app/deploy/ingress.py
 Restart=always
 RestartSec=10
 NoNewPrivileges=yes

@@ -103,7 +103,8 @@ export function finalDay(start, text) {
   return shift(start, n * (m[2].startsWith("недел") ? 7 : 1) - 1);
 }
 
-const demoKey = "artlife-family-demo-v1";
+const demoSuffix = "-family-demo-v1";
+const demoKey = "mamaplanner" + demoSuffix;
 function seed() {
   const today = dateOf(new Date()),
     start = shift(today, -4),
@@ -244,7 +245,17 @@ export async function call(path, day = "", body = null, space = "") {
   }
   if (!demo) {
     try {
-      demo = JSON.parse(localStorage.getItem(demoKey));
+      const key = localStorage.getItem(demoKey) === null
+        ? Object.keys(localStorage).find((key) => key.endsWith(demoSuffix)) || demoKey
+        : demoKey;
+      const saved = JSON.parse(localStorage.getItem(key));
+      if (saved && Array.isArray(saved.people) && Array.isArray(saved.courses) && saved.logs) {
+        demo = saved;
+        if (key !== demoKey) {
+          localStorage.setItem(demoKey, JSON.stringify(demo));
+          localStorage.removeItem(key);
+        }
+      }
     } catch {}
     demo ||= seed();
   }

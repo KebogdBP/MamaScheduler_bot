@@ -1,14 +1,14 @@
 [Unit]
-Description=Artlife Mini App
+Description=MamaPlanner Mini App
 After=network.target
 [Service]
-User=artlife-bot
-WorkingDirectory=/srv/artlife/app
-EnvironmentFile=/etc/artlife/bot.env
-Environment=ARTLIFE_DB=/var/lib/artlife-family/family.sqlite3
-Environment=PYTHONPATH=/srv/artlife/vendor
+User=mamaplanner
+WorkingDirectory=/srv/mamaplanner/app
+EnvironmentFile=/etc/mamaplanner/bot.env
+Environment=MAMAPLANNER_DB=/var/lib/mamaplanner/family.sqlite3
+Environment=PYTHONPATH=/srv/mamaplanner/vendor
 Environment=PYTHONDONTWRITEBYTECODE=1
-StateDirectory=artlife-family
+StateDirectory=mamaplanner
 StateDirectoryMode=0700
 UMask=0077
 ExecStartPre=/usr/bin/python3 -c "import core; core.initialize()"
