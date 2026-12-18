@@ -144,6 +144,14 @@ function seed() {
   return { people, courses, logs };
 }
 let demo;
+function deleteDemoCourses(ids) {
+  demo.courses = demo.courses.filter((course) => !ids.has(course.id));
+  for (const id of Object.keys(demo.history))
+    if (ids.has(demo.history[id].course)) delete demo.history[id];
+  for (const id of Object.keys(demo.logs))
+    if (ids.has(Number(id.split("_")[0]))) delete demo.logs[id];
+}
+
 function demoState(day) {
   const today = dateOf(new Date());
   day = day || today;
@@ -299,6 +307,18 @@ export async function call(path, day = "", body = null, space = "") {
     const pos = demo.courses.findIndex((x) => x.id === result);
     if (pos < 0) demo.courses.push(c);
     else demo.courses[pos] = c;
+  }
+  if (path === "delete-course") {
+    result = body.id;
+    deleteDemoCourses(new Set([result]));
+  }
+  if (path === "delete-person") {
+    result = body.id;
+    deleteDemoCourses(new Set(
+      demo.courses.filter((course) => course.person === result).map((course) => course.id),
+    ));
+    demo.people = demo.people.filter((person) => person.id !== result);
+    demo.lessons = demo.lessons.filter((lesson) => lesson.person !== result);
   }
   if (path === "stop") {
     const c = demo.courses.find((c) => c.id === body.id);

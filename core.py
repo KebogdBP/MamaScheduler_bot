@@ -91,6 +91,8 @@ def initialize():
           owner INTEGER NOT NULL, request_id TEXT NOT NULL, kind TEXT NOT NULL, result INTEGER,
           PRIMARY KEY(owner,request_id));
         CREATE TABLE IF NOT EXISTS bot_state (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS retired_ids (
+          entity TEXT PRIMARY KEY, last_id INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS members (
           person INTEGER PRIMARY KEY REFERENCES people(id), owner INTEGER NOT NULL REFERENCES households(owner),
           chat INTEGER NOT NULL, since INTEGER NOT NULL, reachable INTEGER NOT NULL DEFAULT 1,
@@ -103,6 +105,9 @@ def initialize():
           dose INTEGER NOT NULL REFERENCES doses(id) ON DELETE CASCADE, chat INTEGER NOT NULL,
           notify INTEGER, message INTEGER, lease INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(dose,chat));
         CREATE INDEX IF NOT EXISTS delivery_queue ON deliveries(notify,lease);
+        CREATE TRIGGER IF NOT EXISTS remove_dose_refresh AFTER DELETE ON doses BEGIN
+          DELETE FROM bot_state WHERE key='refresh:' || OLD.id;
+        END;
         CREATE TRIGGER IF NOT EXISTS dose_recipients AFTER INSERT ON doses BEGIN
           INSERT INTO deliveries(dose,chat,notify) VALUES(NEW.id,NEW.owner,NEW.notify);
           INSERT INTO deliveries(dose,chat,notify) SELECT NEW.id,m.chat,NEW.notify
@@ -115,6 +120,23 @@ def initialize():
         INSERT OR IGNORE INTO bot_state VALUES('delivery_migration_v1','done');
         COMMIT;
         """)
+        # IDs in existing Telegram buttons and profile links must never be reassigned.
+        for table in ("people", "courses", "doses"):
+            db.execute(f"""
+                CREATE TRIGGER IF NOT EXISTS {table}_retire_id AFTER DELETE ON {table} BEGIN
+                  INSERT INTO retired_ids VALUES ('{table}', OLD.id)
+                  ON CONFLICT(entity) DO UPDATE SET last_id=excluded.last_id
+                  WHERE excluded.last_id>last_id;
+                END
+            """)
+
+
+def next_id(db, table):
+    return db.execute(
+        f"""SELECT max(COALESCE((SELECT max(id) FROM {table}),0),
+                      COALESCE((SELECT last_id FROM retired_ids WHERE entity=?),0))+1""",
+        (table,),
+    ).fetchone()[0]
 
 
 def ensure_house(db, owner, tz):
@@ -135,7 +157,8 @@ def add_person(db, owner, data):
         require(updated.rowcount, "Профиль не найден")
         return data["id"]
     return db.execute(
-        "INSERT INTO people(owner,name,icon) VALUES(?,?,?)", (owner, name, icon)
+        "INSERT INTO people(id,owner,name,icon) VALUES(?,?,?,?)",
+        (next_id(db, "people"), owner, name, icon),
     ).lastrowid
 
 
@@ -279,6 +302,19 @@ def disconnect(db, owner, person):
     db.execute("DELETE FROM invitations WHERE person=?", (person,))
 
 
+def delete_person(db, owner, person):
+    require(type(person) is int and person > 0, "Профиль не найден")
+    disconnect(db, owner, person)
+    db.execute(
+        "DELETE FROM doses WHERE course IN (SELECT id FROM courses WHERE person=?)",
+        (person,),
+    )
+    db.execute("DELETE FROM courses WHERE person=?", (person,))
+    db.execute("DELETE FROM lessons WHERE person=?", (person,))
+    db.execute("DELETE FROM people WHERE id=?", (person,))
+    return person
+
+
 def parse_day(value):
     try:
         return date.fromisoformat(value)
@@ -328,9 +364,9 @@ def save_course(db, owner, data, now):
     cid = data.get("id")
     if cid is None:
         return db.execute(
-            """INSERT INTO courses(name,amount,meal,note,art,times,days,start,end,effective,person)
-                             VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
-            (*values, person),
+            """INSERT INTO courses(id,name,amount,meal,note,art,times,days,start,end,effective,person)
+                             VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (next_id(db, "courses"), *values, person),
         ).lastrowid
     require(
         db.execute(
@@ -349,6 +385,21 @@ def save_course(db, owner, data, now):
         (cid, now),
     )
     return cid
+
+
+def delete_course(db, owner, course):
+    require(type(course) is int and course > 0, "Курс не найден")
+    require(
+        db.execute(
+            """SELECT 1 FROM courses c JOIN people p ON p.id=c.person
+               WHERE c.id=? AND p.owner=?""",
+            (course, owner),
+        ).fetchone(),
+        "Курс не найден",
+    )
+    db.execute("DELETE FROM doses WHERE course=?", (course,))
+    db.execute("DELETE FROM courses WHERE id=?", (course,))
+    return course
 
 
 def stop_course(db, owner, cid, now, person=None):
@@ -370,6 +421,7 @@ def stop_course(db, owner, cid, now, person=None):
 
 def materialize(db, owner, day, tz):
     daystr = day.isoformat()
+    dose_id = next_id(db, "doses")
     courses = db.execute(
         """SELECT c.* FROM courses c JOIN people p ON p.id=c.person
         WHERE p.owner=? AND start<=? AND (end='' OR end>=?)""",
@@ -383,10 +435,11 @@ def materialize(db, owner, day, tz):
             due = int(dt.timestamp())
             if due + 59 < c["effective"] or (c["stopped"] and due > c["stopped"]):
                 continue
-            db.execute(
-                """INSERT OR IGNORE INTO doses(course,owner,day,clock,due,name,amount,meal,note,art,notify)
-                VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+            inserted = db.execute(
+                """INSERT OR IGNORE INTO doses(id,course,owner,day,clock,due,name,amount,meal,note,art,notify)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (
+                    dose_id,
                     c["id"],
                     owner,
                     daystr,
@@ -400,6 +453,8 @@ def materialize(db, owner, day, tz):
                     due if not c["stopped"] else None,
                 ),
             )
+            if inserted.rowcount:
+                dose_id += 1
 
 
 def snapshot(db, owner, day_arg, now, person=None):

@@ -150,7 +150,7 @@ function sheet(title, inner, step = "") {
   $("dialogBody").innerHTML =
     '<div class="sheet-head"><div>' +
     (step ? '<span class="step">' + esc(step) + "</span>" : "") +
-    "<h2>" +
+    '<h2 id="sheet-title">' +
     esc(title) +
     "</h2></div>" +
     btn("", "close", { cls: "iconbtn", icon: "close", aria: "Закрыть" }) +
@@ -158,6 +158,16 @@ function sheet(title, inner, step = "") {
     inner +
     '<div id="form-error" class="error" role="alert"></div></div>';
   dialog.scrollTop = 0;
+}
+function confirmDelete(title, description, id, back, action) {
+  sheet(
+    title,
+    '<p>' + esc(description) + '</p><div class="sheet-actions">' +
+      btn("Отмена", back, { id, cls: "btn line" }) +
+      btn("Удалить", action, { id, cls: "btn danger" }) +
+      "</div>",
+  );
+  dialog.querySelector(".sheet-actions button").focus();
 }
 function close() {
   if (dialog.open) dialog.close();
@@ -455,7 +465,7 @@ function courseCard(c) {
     '</strong><span class="cardmeta">' +
     esc(c.times.join(" · ")) +
     '</span><span class="cardmeta">' +
-    (c.stopped
+    (!liveCourse(c)
       ? "Курс завершён"
       : c.end
         ? "До " + longDate(c.end) + " включительно"
@@ -717,6 +727,7 @@ async function toggleRecording(button) {
 }
 
 function render() {
+  if (filter && !getP(filter)) filter = 0;
   $("topnav").innerHTML = $("bottomnav").innerHTML = renderNav();
   $("mode").innerHTML =
     '<span class="mode">' +
@@ -926,28 +937,36 @@ function sharingSection(p) {
     "</div></section>"
   );
 }
+function profileCourses(courses) {
+  return courses
+    .map(
+      (c) =>
+        '<button class="familyrow" data-act="course" data-id="' +
+        c.id +
+        '">' +
+        medIcon(c.art) +
+        "<strong>" +
+        esc(c.name) +
+        '</strong><span class="end">' +
+        ic("right") +
+        "</span></button>",
+    )
+    .join("");
+}
 function personSheet(id) {
-  const p = getP(id),
-    cs = S.courses.filter((c) => c.person === p.id && liveCourse(c));
+  const p = getP(id);
+  const courses = S.courses.filter((c) => c.person === p.id);
+  const active = courses.filter(liveCourse);
+  const completed = courses.filter((c) => !liveCourse(c));
   sheet(
     faces[p.icon] + " " + p.name,
     '<p class="sub">' +
-      (cs.length ? "Активные курсы" : "Пока нет активных курсов") +
+      (active.length ? "Активные курсы" : "Пока нет активных курсов") +
       "</p>" +
-      cs
-        .map(
-          (c) =>
-            '<button class="familyrow" data-act="course" data-id="' +
-            c.id +
-            '">' +
-            medIcon(c.art) +
-            "<strong>" +
-            esc(c.name) +
-            '</strong><span class="end">' +
-            ic("right") +
-            "</span></button>",
-        )
-        .join("") +
+      profileCourses(active) +
+      (completed.length
+        ? '<p class="sub">Завершённые курсы</p>' + profileCourses(completed)
+        : "") +
       sharingSection(p) +
       '<div class="sheet-actions">' +
       btn("Добавить курс", "new-course", {
@@ -957,7 +976,12 @@ function personSheet(id) {
       }) +
       btn("Изменить профиль", "edit-person", { id: p.id, cls: "btn line" }) +
       (isMember() ? "" : btn("Ещё профиль", "new-person", { cls: "linkbtn" })) +
-      "</div>",
+      "</div>" +
+      (isMember()
+        ? ""
+        : '<div class="sheet-actions">' +
+          btn("Удалить профиль", "confirm-delete-person", { id, cls: "btn line danger" }) +
+          "</div>"),
   );
 }
 function doseSheet(id) {
@@ -999,6 +1023,18 @@ function doseSheet(id) {
 function courseSheet(id, saved = false) {
   const c = getC(id),
     p = getP(c.person);
+  const buttons = saved
+    ? btn("Ещё препарат для профиля «" + p.name + "»", "new-course", {
+        id: p.id,
+        cls: "btn accent",
+      }) + btn("К расписанию", "finish", { cls: "btn line" })
+    : liveCourse(c)
+      ? btn("Изменить", "edit-course", { id, cls: "btn accent" }) +
+        btn("Завершить курс", "ask-stop", { id, cls: "btn line" })
+      : "";
+  const remove = isMember()
+    ? ""
+    : btn("Удалить курс", "confirm-delete-course", { id, cls: "btn line danger" });
   sheet(
     c.name,
     (saved ? '<p class="small">🌿 Курс сохранён</p>' : "") +
@@ -1022,20 +1058,7 @@ function courseSheet(id, saved = false) {
             ? longDate(c.end) + " включительно"
             : "Без даты окончания",
       ) +
-      (saved
-        ? '<div class="sheet-actions">' +
-          btn("Ещё препарат для профиля «" + p.name + "»", "new-course", {
-            id: p.id,
-            cls: "btn accent",
-          }) +
-          btn("К расписанию", "finish", { cls: "btn line" }) +
-          "</div>"
-        : liveCourse(c)
-          ? '<div class="sheet-actions">' +
-            btn("Изменить", "edit-course", { id, cls: "btn accent" }) +
-            btn("Завершить курс", "ask-stop", { id, cls: "btn line" }) +
-            "</div>"
-          : ""),
+      (buttons || remove ? '<div class="sheet-actions">' + buttons + remove + "</div>" : ""),
   );
 }
 function beginCourse(person, existing) {
@@ -1424,6 +1447,31 @@ async function onClick(event) {
       case "confirm-delete-lesson":
       case "confirm-delete-reminder":
         sheet("Удалить запись?", btn("Удалить", act.replace("confirm-", ""), { id, cls: "btn accent" }));
+        break;
+      case "confirm-delete-person":
+        confirmDelete(
+          "Удалить профиль «" + getP(id).name + "»?",
+          "Курсы, отметки о приёмах и школьные занятия этого профиля будут удалены. Доступ по приглашению закроется.",
+          id,
+          "person",
+          "delete-person",
+        );
+        break;
+      case "confirm-delete-course":
+        confirmDelete(
+          "Удалить курс «" + getC(id).name + "»?",
+          "Отметки об этом курсе исчезнут из журнала, а будущие напоминания отменятся.",
+          id,
+          "course",
+          "delete-course",
+        );
+        break;
+      case "delete-person":
+      case "delete-course":
+        if (await save(act, { id: Number(id) })) {
+          close();
+          toast(act === "delete-person" ? "Профиль удалён" : "Курс удалён");
+        }
         break;
       case "delete-lesson":
         if (await save("delete-lesson", { id: Number(id) })) {

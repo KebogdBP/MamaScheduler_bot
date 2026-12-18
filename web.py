@@ -140,6 +140,8 @@ def app(env, respond):
             if env["REQUEST_METHOD"] != "POST" or path not in (
                 "/api/person",
                 "/api/course",
+                "/api/delete-person",
+                "/api/delete-course",
                 "/api/stop",
                 "/api/action",
                 "/api/disconnect",
@@ -161,6 +163,8 @@ def app(env, respond):
             )
             kind = f"{path}:{person}" if person is not None else path
             if person is not None:
+                if path in ("/api/delete-person", "/api/delete-course"):
+                    raise ValueError("Удаление доступно владельцу семейного расписания")
                 if path in ("/api/lesson", "/api/delete-lesson"):
                     raise ValueError(
                         "Школьное расписание редактирует создатель профиля"
@@ -182,6 +186,10 @@ def app(env, respond):
                 result = core.add_person(db, owner, data)
             elif path == "/api/course":
                 result = core.save_course(db, owner, data, now)
+            elif path == "/api/delete-person":
+                result = core.delete_person(db, owner, data.get("id"))
+            elif path == "/api/delete-course":
+                result = core.delete_course(db, owner, data.get("id"))
             elif path == "/api/stop":
                 result = core.stop_course(db, owner, data.get("id"), now, person)
             elif path == "/api/lesson":

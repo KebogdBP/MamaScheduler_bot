@@ -152,7 +152,7 @@ class FamilyTest(unittest.TestCase):
         key = hmac.digest(b"WebAppData", token.encode(), "sha256")
         signed = "\n".join(k + "=" + v for k, v in sorted(fields.items()))
         fields["hash"] = hmac.new(key, signed.encode(), hashlib.sha256).hexdigest()
-        content = json.dumps({**(body or {}), "request_id": str(uuid.uuid4())}).encode()
+        content = json.dumps({"request_id": str(uuid.uuid4()), **(body or {})}).encode()
         env = {
             "PATH_INFO": "/api/" + path,
             "HTTP_X_TELEGRAM_INIT_DATA": urlencode(fields),
@@ -168,6 +168,75 @@ class FamilyTest(unittest.TestCase):
         ):
             result = json.loads(b"".join(web.app(env, lambda s, h: status.append(s))))
         return int(status[0].split()[0]), result
+
+    def test_delete_stopped_course_preserves_other_courses_and_retires_dose_ids(self):
+        with core.transaction() as db:
+            kept = self.course(db, self.brother)
+            removed = self.course(db, self.person)
+            doses = core.snapshot(db, 11, self.day, START)["doses"]
+            removed_doses = [dose["id"] for dose in doses if dose["course"] == removed]
+            did = removed_doses[0]
+            db.execute("UPDATE deliveries SET message=99 WHERE dose=?", (did,))
+            core.action(db, 11, did, "taken", START + 3600)
+            core.stop_course(db, 11, removed, START + 3600)
+            self.connect(db)
+        self.assertEqual(self.request(22, "delete-course", {"id": removed})[0], 400)
+        self.assertEqual(self.request(33, "delete-course", {"id": removed})[0], 400)
+        body = {"id": removed, "request_id": str(uuid.uuid4())}
+        for _ in range(2):
+            code, state = self.request(11, "delete-course", body)
+            self.assertEqual(code, 200)
+            self.assertEqual([course["id"] for course in state["courses"]], [kept])
+            self.assertEqual({dose["course"] for dose in state["doses"]}, {kept})
+        with core.transaction() as db:
+            self.assertIsNone(
+                db.execute("SELECT 1 FROM deliveries WHERE dose=?", (did,)).fetchone()
+            )
+            self.assertIsNone(
+                db.execute(
+                    "SELECT 1 FROM bot_state WHERE key=?", (f"refresh:{did}",)
+                ).fetchone()
+            )
+            new = self.course(db, self.person, name="Новый курс")
+            self.assertGreater(new, removed)
+            doses = core.snapshot(db, 11, self.day, START)["doses"]
+            self.assertGreater(
+                min(dose["id"] for dose in doses if dose["course"] == new),
+                max(removed_doses),
+            )
+            with self.assertRaisesRegex(ValueError, "Приём не найден"):
+                core.action(db, 11, did, "taken", START + 3600)
+
+    def test_delete_profile_removes_lessons_courses_and_invitation(self):
+        with core.transaction() as db:
+            kept = self.course(db, self.person)
+            self.course(db, self.brother)
+            picker, _ = core.start_picker(db, 11, self.brother, START)
+            invite = core.address_invitation(db, 11, picker, 33, START)
+            core.accept_invitation(db, 33, invite, START)
+        lesson = {"title": "Урок", "school": "regular", "weekday": 3, "starts": "08:00"}
+        self.assertEqual(
+            self.request(11, "lesson", {**lesson, "person": self.person})[0], 200
+        )
+        self.assertEqual(
+            self.request(11, "lesson", {**lesson, "person": self.brother})[0], 200
+        )
+        self.assertEqual(
+            self.request(33, "delete-person", {"id": self.brother})[0], 400
+        )
+        code, state = self.request(11, "delete-person", {"id": self.brother})
+        self.assertEqual(code, 200)
+        self.assertEqual([person["id"] for person in state["people"]], [self.person])
+        self.assertEqual([course["id"] for course in state["courses"]], [kept])
+        self.assertEqual([row["person"] for row in state["lessons"]], [self.person])
+        self.assertEqual(self.request(33, space=self.brother)[0], 403)
+        with core.transaction() as db:
+            self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
+            with self.assertRaises(ValueError):
+                core.accept_invitation(db, 33, invite, START)
+            self.assertGreater(
+                core.add_person(db, 11, {"name": "Новый профиль"}), self.brother
+            )
 
     def test_private_invitation_and_scoped_editing(self):
         with core.transaction() as db:
